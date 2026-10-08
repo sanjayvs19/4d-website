@@ -890,11 +890,18 @@ export const App: React.FC = () => {
                         </div>
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>GPU Latency</div>
+                        <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Frame Time (avg)</div>
                         <div style={{ fontSize: '12px', fontFamily: 'var(--font-mono)', color: '#ffffff' }}>
-                          {stats.frameTimeMs} ms
+                          {stats.frameTimeMs.toFixed(1)} ms
                         </div>
                       </div>
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: 'var(--text-muted)' }}>Depth Sort</span>
+                      <span style={{ color: 'var(--accent-sky)', fontFamily: 'var(--font-mono)' }}>
+                        {stats.sortTimeMs > 0 ? `${stats.sortTimeMs.toFixed(1)} ms` : '—'}
+                      </span>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>

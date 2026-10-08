@@ -41,6 +41,7 @@ export class WebGLRenderer {
   // Performance Tracking
   private lastTime: number = performance.now();
   private frameCount: number = 0;
+  private frameTimeAccum: number = 0;
   private fps: number = 0;
   private frameTimeMs: number = 0;
   private callbacks: RendererCallbacks;
@@ -230,7 +231,7 @@ export class WebGLRenderer {
       if (!this.isRunning) return;
 
       const deltaMs = currentTimeMs - this.lastTime;
-      this.frameTimeMs = deltaMs;
+      this.frameTimeAccum += deltaMs;
       this.lastTime = currentTimeMs;
 
       const deltaSec = Math.min(deltaMs / 1000, 0.1);
@@ -252,8 +253,12 @@ export class WebGLRenderer {
       // FPS and Telemetry updates (every 15 frames)
       this.frameCount++;
       if (this.frameCount >= 15) {
-        this.fps = Math.round(1000 / Math.max(deltaMs, 0.001));
+        // Average over the window for a stable, accurate reading.
+        const avgFrameMs = this.frameTimeAccum / this.frameCount;
+        this.frameTimeMs = avgFrameMs;
+        this.fps = Math.round(1000 / Math.max(avgFrameMs, 0.001));
         this.frameCount = 0;
+        this.frameTimeAccum = 0;
         if (this.callbacks.onStats) {
           this.callbacks.onStats({
             fps: this.fps,
