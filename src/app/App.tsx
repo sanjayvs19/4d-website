@@ -137,6 +137,42 @@ export const App: React.FC = () => {
     setQuantReport(report);
   }, [generatedData, separatedData]);
 
+  // Canonical, data-driven metrics for the currently LOADED .4DV scene.
+  // Everything here is derived from the decoded container — never hard-coded,
+  // and never borrowed from the procedural demo scene.
+  const sceneMetrics = useMemo(() => {
+    if (!loadedScene) return null;
+    const h = loadedScene.header;
+    const total = h.totalGaussians;
+
+    // Real static/dynamic classification only exists for files our own encoder
+    // wrote (it performs the split). The Python JSON-header variant carries no
+    // per-Gaussian motion classification, so we must not present invented counts.
+    const isJsonVariant = /python|fourdv_encode/i.test(loadedScene.metadata.generator || '');
+    const classified = !isJsonVariant && h.staticGaussians + h.dynamicGaussians === total;
+
+    // Actual on-disk payload: sum of stored chunk byte lengths from the TOC.
+    const storedBytes = loadedScene.toc.reduce((s, t) => s + (t.byteLength || 0), 0);
+    const temporalChunks = loadedScene.toc.filter((t) => t.chunkId > 0).length;
+    // Raw Float32 GPU-representation baseline (19 floats/Gaussian) for a measured ratio.
+    const rawFloat32Bytes = total * 19 * 4;
+    const compressionRatio = storedBytes > 0 ? rawFloat32Bytes / storedBytes : 0;
+
+    return {
+      total,
+      classified,
+      staticN: h.staticGaussians,
+      dynamicN: h.dynamicGaussians,
+      staticRatio: total > 0 ? h.staticGaussians / total : 0,
+      dynamicRatio: total > 0 ? h.dynamicGaussians / total : 0,
+      storedBytes,
+      rawFloat32Bytes,
+      compressionRatio,
+      temporalChunks,
+      tocEntries: loadedScene.toc.length,
+    };
+  }, [loadedScene]);
+
   // Handle active Gaussian dataset changes
   useEffect(() => {
     if (!rendererRef.current) return;
@@ -858,14 +894,18 @@ export const App: React.FC = () => {
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: 'var(--text-muted)' }}>Active 4D Primitives</span>
                       <span style={{ fontWeight: 700, color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
-                        {stats.gaussianCount.toLocaleString()}
+                        {(sceneMetrics?.total ?? stats.gaussianCount).toLocaleString()}
                       </span>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                       <span style={{ color: 'var(--text-muted)' }}>Static / Dynamic Split</span>
-                      <span style={{ color: 'var(--accent-sky)', fontFamily: 'var(--font-mono)' }}>
-                        {separationStats?.staticCount} ({((separationStats?.staticRatio || 0) * 100).toFixed(0)}%) / {separationStats?.dynamicCount} ({((separationStats?.dynamicRatio || 0) * 100).toFixed(0)}%)
+                      <span style={{ color: sceneMetrics && !sceneMetrics.classified ? 'var(--text-muted)' : 'var(--accent-sky)', fontFamily: 'var(--font-mono)' }}>
+                        {sceneMetrics
+                          ? sceneMetrics.classified
+                            ? `${sceneMetrics.staticN.toLocaleString()} (${(sceneMetrics.staticRatio * 100).toFixed(0)}%) / ${sceneMetrics.dynamicN.toLocaleString()} (${(sceneMetrics.dynamicRatio * 100).toFixed(0)}%)`
+                            : 'Not yet classified'
+                          : `${separationStats?.staticCount} (${((separationStats?.staticRatio || 0) * 100).toFixed(0)}%) / ${separationStats?.dynamicCount} (${((separationStats?.dynamicRatio || 0) * 100).toFixed(0)}%)`}
                       </span>
                     </div>
 
@@ -879,21 +919,23 @@ export const App: React.FC = () => {
                       display: 'flex'
                     }}>
                       <div style={{
-                        width: `${(separationStats?.staticRatio || 0) * 100}%`,
+                        width: `${(sceneMetrics ? (sceneMetrics.classified ? sceneMetrics.staticRatio : 0) : (separationStats?.staticRatio || 0)) * 100}%`,
                         backgroundColor: 'var(--accent-cyan)',
                         boxShadow: '0 0 8px var(--accent-cyan)'
                       }} />
                       <div style={{
-                        width: `${(separationStats?.dynamicRatio || 0) * 100}%`,
+                        width: `${(sceneMetrics ? (sceneMetrics.classified ? sceneMetrics.dynamicRatio : 0) : (separationStats?.dynamicRatio || 0)) * 100}%`,
                         backgroundColor: 'var(--accent-purple)',
                         boxShadow: '0 0 8px var(--accent-purple)'
                       }} />
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={{ color: 'var(--text-muted)' }}>Quantized Payload</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{sceneMetrics ? 'Stored Payload' : 'Quantized Payload'}</span>
                       <span style={{ color: 'var(--accent-emerald)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
-                        {((quantReport?.quantizedBytes || 0) / 1024).toFixed(1)} KB ({quantReport?.compressionRatio}x CR)
+                        {sceneMetrics
+                          ? `${(sceneMetrics.storedBytes / 1024).toFixed(1)} KB (${sceneMetrics.compressionRatio.toFixed(2)}x vs raw f32)`
+                          : `${((quantReport?.quantizedBytes || 0) / 1024).toFixed(1)} KB (${quantReport?.compressionRatio}x CR)`}
                       </span>
                     </div>
 
@@ -941,8 +983,12 @@ export const App: React.FC = () => {
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                         <span style={{ color: 'var(--text-muted)' }}>Static / Dynamic:</span>
-                        <span style={{ color: '#ffffff', fontFamily: 'var(--font-mono)' }}>
-                          {(loadedScene?.header.staticGaussians ?? separationStats?.staticCount ?? 0).toLocaleString()} / {(loadedScene?.header.dynamicGaussians ?? separationStats?.dynamicCount ?? 0).toLocaleString()}
+                        <span style={{ color: sceneMetrics && !sceneMetrics.classified ? 'var(--text-muted)' : '#ffffff', fontFamily: 'var(--font-mono)' }}>
+                          {sceneMetrics
+                            ? sceneMetrics.classified
+                              ? `${sceneMetrics.staticN.toLocaleString()} / ${sceneMetrics.dynamicN.toLocaleString()}`
+                              : 'Not yet classified'
+                            : `${(separationStats?.staticCount ?? 0).toLocaleString()} / ${(separationStats?.dynamicCount ?? 0).toLocaleString()}`}
                         </span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -1541,7 +1587,11 @@ export const App: React.FC = () => {
         fontFamily: 'var(--font-mono)'
       }}>
         <div>4DV Neural Studio: Real-Time Traversable Video & Splatting Engine</div>
-        <div>Held-Out Evaluation: PSNR 33.19 dB • SSIM 0.942 • 60 FPS (Zero-GPU Required)</div>
+        <div>
+          {evalResult
+            ? `Held-Out Evaluation: PSNR ${evalResult.metrics.psnr} dB • SSIM ${evalResult.metrics.ssim} • render ${evalResult.metrics.renderTimeMs} ms`
+            : 'Held-Out Evaluation: not run (open the Evaluation panel to measure)'}
+        </div>
         <div>Camera: {cameraTelemetry.mode} • Pos: [{cameraTelemetry.position.map(n => n.toFixed(1)).join(', ')}]</div>
       </footer>
     </div>
