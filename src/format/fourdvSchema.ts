@@ -48,7 +48,18 @@ export interface FourDVHeader {
   harmonicMax: [number, number, number]; // 12 bytes (3 x float32)
   tocOffset: number;        // 4 bytes: byte offset to TOC (always 96)
   tocEntries: number;       // 4 bytes: total TOC entry count (1 + numDynamicChunks)
+  recordFormat?: string;    // Optional: non-canonical record layout tag (e.g. Python JSON-variant)
 }
+
+/**
+ * Record layout tags for non-canonical (externally generated) .4DV payloads.
+ * 'PY_POS16_RGBA8_32' = Python fourdv_encode.py 32-byte record:
+ *   bytes 0..5  : position x,y,z as uint16 quantized into header bbox
+ *   bytes 28    : opacity (uint8 / 255)
+ *   bytes 29..31: color R,G,B (uint8 / 255, "sh_dc_u8")
+ *   (scale is not stored per-record; a scene-relative constant is used)
+ */
+export const RECORD_FORMAT_PY_POS16_RGBA8_32 = 'PY_POS16_RGBA8_32';
 
 export interface FourDVTocEntry {
   chunkId: number;          // 4 bytes: 0 for static block, 1..N for dynamic chunks
@@ -59,6 +70,7 @@ export interface FourDVTocEntry {
   uncompressedLength: number; // 4 bytes: raw uncompressed payload size
   gaussianCount: number;    // 4 bytes: primitive count in this chunk
   flags: number;            // 4 bytes: chunk-specific flags
+  recordFormat?: string;    // Optional: non-canonical record layout tag (inherited from header)
 }
 
 export interface Decoded4DScene {

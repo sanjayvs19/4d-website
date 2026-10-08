@@ -11,8 +11,10 @@ import {
   FourDVHeader,
   FourDVTocEntry,
   Decoded4DScene,
+  RECORD_FORMAT_PY_POS16_RGBA8_32,
 } from './fourdvSchema';
 import { decompressDeflate } from './deflate';
+import { buildJsonVariantScene, decodeJsonVariantRecords } from './jsonVariantDecoder';
 
 /**
  * Reusable bounds-checking utility to prevent DataView RangeErrors.
@@ -116,10 +118,20 @@ export function parseJsonHeaderVariant(buffer: ArrayBuffer | Uint8Array): {
   const binaryOffset = 12 + jsonLen;
   const binaryLength = totalByteLength - binaryOffset;
 
-  const recordStride = json.record_size ?? json.stride ?? json.bytes_per_gaussian ?? (totalGaussians > 0 ? Math.floor(binaryLength / totalGaussians) : 32);
+  const recordStride = json.record_bytes ?? json.record_size ?? json.stride ?? json.bytes_per_gaussian ?? (totalGaussians > 0 ? Math.floor(binaryLength / totalGaussians) : 32);
   const effectiveTotal = totalGaussians || Math.floor(binaryLength / (recordStride || 32));
 
   const chunksCount = Array.isArray(json.chunks) ? json.chunks.length : (Array.isArray(json.toc) ? json.toc.length : 1);
+
+  // Detect the Python fourdv_encode.py 32-byte record layout:
+  //   pos=uint16x3 @0..5, opacity=u8 @28, color RGB=u8 @29..31 ("sh_dc_u8").
+  // This layout cannot be inferred byte-wise at decode time (quantized positions
+  // happen to read as finite float32 denormals), so we tag it explicitly here.
+  const colorMode = String(json.color ?? json.color_format ?? '').toLowerCase();
+  const recordFormat =
+    recordStride === 32 && (colorMode === 'sh_dc_u8' || colorMode === '' || colorMode.startsWith('sh_dc'))
+      ? RECORD_FORMAT_PY_POS16_RGBA8_32
+      : undefined;
 
   const header: FourDVHeader = {
     magic,
@@ -139,9 +151,10 @@ export function parseJsonHeaderVariant(buffer: ArrayBuffer | Uint8Array): {
     harmonicMax: Array.isArray(harmonicMax) && harmonicMax.length === 3 ? harmonicMax : [1.0, 1.0, Math.PI * 2],
     tocOffset: binaryOffset,
     tocEntries: chunksCount,
+    recordFormat,
   };
 
-  console.log(`[4DV] Detected JSON-Header Variant (jsonSize=${jsonLen}B, totalGaussians=${effectiveTotal}, duration=${header.duration}s, fps=${header.fps})`);
+  console.log(`[4DV] Detected JSON-Header Variant (jsonSize=${jsonLen}B, totalGaussians=${effectiveTotal}, duration=${header.duration}s, fps=${header.fps}, recordFormat=${recordFormat ?? 'auto'})`);
 
   return { header, json, binaryOffset };
 }
@@ -298,6 +311,7 @@ export function parseToc(buffer: ArrayBuffer | Uint8Array, header: FourDVHeader)
           uncompressedLength,
           gaussianCount,
           flags,
+          recordFormat: header.recordFormat,
         });
       }
       return toc;
@@ -312,6 +326,7 @@ export function parseToc(buffer: ArrayBuffer | Uint8Array, header: FourDVHeader)
         byteLength: totalByteLength - binaryOffset,
         uncompressedLength: totalByteLength - binaryOffset,
         gaussianCount: header.totalGaussians,
+        recordFormat: header.recordFormat,
         flags: 0,
       },
     ];
@@ -446,6 +461,11 @@ export async function readChunkAsync(
     return outFloats;
   } else {
     const dynamicCount = entry.gaussianCount;
+    const containerDataView = new DataView(arrayBuffer, containerByteOffset, containerTotalLength);
+    if (isJsonHeaderVariant(containerDataView)) {
+      const { binaryOffset } = parseJsonHeaderVariant(buffer);
+      return decodeJsonVariantRecords(buffer, containerByteOffset, containerTotalLength, binaryOffset, dynamicCount, header);
+    }
     const stride = dynamicCount > 0 ? Math.floor(chunkBytes.byteLength / dynamicCount) : 34;
 
     const outFloats = new Float32Array(dynamicCount * 19);
@@ -584,6 +604,14 @@ export async function decode4DVAsync(buffer: ArrayBuffer | Uint8Array): Promise<
   // 2. Parse & Validate TOC
   const toc = parseToc(buffer, header);
 
+  // JSON-header variant: decode records directly with the validated layout
+  if (isJsonHeaderVariant(dataView)) {
+    const { json, binaryOffset } = parseJsonHeaderVariant(buffer);
+    const scene = buildJsonVariantScene(buffer, header, toc, binaryOffset, json);
+    console.log(`[4DV] Scene decoded ✓ (${scene.header.totalGaussians} Gaussians, JSON-header variant)`);
+    return scene;
+  }
+
   const staticGaussians = header.staticGaussians;
   const dynamicGaussians = header.dynamicGaussians;
   const totalGaussians = header.totalGaussians;
@@ -690,6 +718,12 @@ export function decode4DV(buffer: ArrayBuffer | Uint8Array): Decoded4DScene {
   const header = parseHeader(buffer);
   const toc = parseToc(buffer, header);
 
+  const dataView = new DataView(arrayBuffer, byteOffset, totalByteLength);
+  if (isJsonHeaderVariant(dataView)) {
+    const { json, binaryOffset } = parseJsonHeaderVariant(buffer);
+    return buildJsonVariantScene(buffer, header, toc, binaryOffset, json);
+  }
+
   const staticGaussians = header.staticGaussians;
   const dynamicGaussians = header.dynamicGaussians;
   const totalGaussians = header.totalGaussians;
@@ -704,8 +738,6 @@ export function decode4DV(buffer: ArrayBuffer | Uint8Array): Decoded4DScene {
   const sMax = Math.max(header.scaleMax, 0.0001);
   const vMax = Math.max(header.velMax, 0.0001);
   const aMax = Math.max(header.accelMax, 0.0001);
-
-  const dataView = new DataView(arrayBuffer, byteOffset, totalByteLength);
 
   // 1. Static Floats
   const staticFloats = new Float32Array(staticGaussians * 10);
