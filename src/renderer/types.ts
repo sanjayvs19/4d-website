@@ -68,4 +68,5 @@ export interface GaussianRenderStats {
   viewportHeight: number;
   currentTime: number;
   totalDuration: number;
+  sortTimeMs: number; // Measured ms of the last back-to-front depth sort (0 if none yet)
 }

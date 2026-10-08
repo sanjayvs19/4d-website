@@ -41,6 +41,7 @@ export const App: React.FC = () => {
     viewportHeight: 1080,
     currentTime: 0,
     totalDuration: 5.0,
+    sortTimeMs: 0,
   });
 
   const [cameraTelemetry, setCameraTelemetry] = useState<CameraTelemetry>({
@@ -183,6 +184,7 @@ export const App: React.FC = () => {
         loadedScene.header.totalGaussians,
         loadedScene.header.duration
       );
+      rendererRef.current.frameScene(loadedScene.header.boundsMin, loadedScene.header.boundsMax);
       return;
     }
 
@@ -293,6 +295,9 @@ export const App: React.FC = () => {
   // Process .4DV file buffer
   const process4DVBuffer = async (buffer: ArrayBuffer, fileName: string) => {
     try {
+      // Capture the byte length BEFORE decoding: the worker path transfers the
+      // ArrayBuffer (detaching it), after which buffer.byteLength reads 0.
+      const fileSizeBytes = buffer.byteLength;
       let decoded: Decoded4DScene;
       let decodeTimeMs: number;
 
@@ -308,7 +313,7 @@ export const App: React.FC = () => {
 
       setLoadedScene(decoded);
       setLoadedFileName(fileName);
-      setLoadedFileSize(buffer.byteLength);
+      setLoadedFileSize(fileSizeBytes);
       setDecodeDurationMs(decodeTimeMs);
       setDuration(decoded.header.duration);
 
@@ -318,6 +323,7 @@ export const App: React.FC = () => {
           decoded.header.totalGaussians,
           decoded.header.duration
         );
+        rendererRef.current.frameScene(decoded.header.boundsMin, decoded.header.boundsMax);
       }
       addToast(`Decoded "${fileName}" (${decoded.header.totalGaussians.toLocaleString()} primitives in ${decodeTimeMs}ms)`, 'success');
     } catch (err) {

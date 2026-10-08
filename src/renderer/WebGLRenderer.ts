@@ -45,6 +45,14 @@ export class WebGLRenderer {
   private frameTimeMs: number = 0;
   private callbacks: RendererCallbacks;
 
+  // Depth-sort scheduling (back-to-front for correct alpha compositing)
+  private needsSort: boolean = false;
+  private lastSortMs: number = 0;
+  private sortTimeMs: number = 0;
+  private lastSortPos: [number, number, number] = [Infinity, Infinity, Infinity];
+  private lastSortYaw: number = Infinity;
+  private lastSortPitch: number = Infinity;
+
   constructor(canvas: HTMLCanvasElement, callbacks?: RendererCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks || {};
@@ -116,6 +124,7 @@ export class WebGLRenderer {
   public setGaussians4D(gaussians: Gaussian4DPolynomial[], duration: number = 5.0) {
     this.duration = duration;
     this.gaussianRenderer.uploadGaussians4D(gaussians);
+    this.needsSort = true;
   }
 
   /**
@@ -124,6 +133,7 @@ export class WebGLRenderer {
   public setRaw4DData(packedData: Float32Array, count: number, duration: number = 5.0) {
     this.duration = duration;
     this.gaussianRenderer.uploadRawData(packedData, count);
+    this.needsSort = true;
   }
 
   /**
@@ -161,6 +171,51 @@ export class WebGLRenderer {
 
   public setClearColor(r: number, g: number, b: number) {
     this.gl.clearColor(r, g, b, 1.0);
+  }
+
+  /**
+   * Frames the camera to a scene's world bounds: positions it outside the
+   * bounding sphere looking at the centre, and sets near/far and move speed to
+   * the scene scale. Essential when a loaded scene's extent differs wildly from
+   * the procedural demo (otherwise the camera starts inside the point cloud).
+   */
+  public frameScene(boundsMin: [number, number, number], boundsMax: [number, number, number]) {
+    // Prefer the robust extent of the actual points; fall back to the raw bbox.
+    const robust = this.gaussianRenderer.computeRobustBounds();
+    let cx: number, cy: number, cz: number, radius: number;
+    if (robust) {
+      [cx, cy, cz] = robust.center;
+      radius = robust.radius;
+    } else {
+      cx = (boundsMin[0] + boundsMax[0]) / 2;
+      cy = (boundsMin[1] + boundsMax[1]) / 2;
+      cz = (boundsMin[2] + boundsMax[2]) / 2;
+      const sx = boundsMax[0] - boundsMin[0];
+      const sy = boundsMax[1] - boundsMin[1];
+      const sz = boundsMax[2] - boundsMin[2];
+      radius = 0.5 * Math.max(Math.hypot(sx, sy, sz), 0.1);
+    }
+
+    const fovRad = (this.camera.fov * Math.PI) / 180;
+    const dist = (radius / Math.tan(fovRad / 2)) * 1.25;
+
+    // Camera placed along +Z from the centre; yaw=pitch=0 looks down -Z at it.
+    this.camera.setPose({
+      position: [cx, cy, cz + dist],
+      yaw: 0,
+      pitch: 0,
+      near: Math.max(0.05, dist * 0.01),
+      far: dist + radius * 4,
+    });
+    this.camera.updateVectors();
+    this.camera.updateMatrices();
+
+    // Scale fly speed to the scene so navigation feels consistent, and point
+    // the orbit focus at the scene centre.
+    this.cameraController.moveSpeed = Math.max(0.5, radius * 0.6);
+    this.cameraController.target = [cx, cy, cz];
+    this.cameraController.orbitRadius = dist;
+    this.needsSort = true;
   }
 
   /**
@@ -208,6 +263,7 @@ export class WebGLRenderer {
             viewportHeight: this.canvas.height,
             currentTime: this.currentTime,
             totalDuration: this.duration,
+            sortTimeMs: parseFloat(this.sortTimeMs.toFixed(2)),
           });
         }
         if (this.callbacks.onCameraTelemetry) {
@@ -233,6 +289,27 @@ export class WebGLRenderer {
 
     // Get current View and Projection matrices from 6-DoF Camera
     const matrices = this.camera.updateMatrices();
+
+    // Depth-sort back-to-front when the view changed enough, throttled so a
+    // continuous camera move doesn't re-sort+re-upload every frame.
+    const cam = this.camera.position;
+    const dp =
+      Math.abs(cam[0] - this.lastSortPos[0]) +
+      Math.abs(cam[1] - this.lastSortPos[1]) +
+      Math.abs(cam[2] - this.lastSortPos[2]);
+    const da = Math.abs(this.camera.yaw - this.lastSortYaw) + Math.abs(this.camera.pitch - this.lastSortPitch);
+    const nowMs = performance.now();
+    if ((this.needsSort || dp > 0.15 || da > 0.05) && nowMs - this.lastSortMs > 90) {
+      const ms = this.gaussianRenderer.sortByDepth(matrices.viewMatrix);
+      if (ms >= 0) {
+        this.sortTimeMs = ms;
+        this.lastSortMs = nowMs;
+        this.lastSortPos = [cam[0], cam[1], cam[2]];
+        this.lastSortYaw = this.camera.yaw;
+        this.lastSortPitch = this.camera.pitch;
+        this.needsSort = false;
+      }
+    }
 
     // Clear color & depth buffers
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);

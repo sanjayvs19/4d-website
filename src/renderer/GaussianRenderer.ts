@@ -14,6 +14,13 @@ export class GaussianRenderer {
   private instanceCount: number = 0;
   private currentCapacity: number = 0;
 
+  // CPU-side mirror of the interleaved instance data, kept so we can reorder
+  // (depth-sort) and re-upload without re-decoding.
+  private cpuData: Float32Array | null = null;
+  private sortIndices: Uint32Array | null = null;
+  private sortedScratch: Float32Array | null = null;
+  private sortDepths: Float32Array | null = null;
+
   // Stride:
   // 3 (pos P0) + 3 (scale) + 3 (color) + 1 (opacity) +
   // 3 (vel P1) + 3 (accel P2) + 3 (harmonic) = 19 floats per 4D Gaussian (76 bytes)
@@ -104,6 +111,12 @@ export class GaussianRenderer {
     const gl = this.gl;
     this.instanceCount = count;
 
+    // Keep a CPU mirror for depth sorting; invalidate derived buffers.
+    this.cpuData = data;
+    this.sortIndices = null;
+    this.sortedScratch = null;
+    this.sortDepths = null;
+
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
 
     if (count > this.currentCapacity) {
@@ -112,6 +125,56 @@ export class GaussianRenderer {
     } else {
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
     }
+  }
+
+  /**
+   * Reorders instances back-to-front in view space and re-uploads, so that
+   * SRC_ALPHA / ONE_MINUS_SRC_ALPHA blending composites correctly (the standard
+   * cause of "hazy/blurry" unsorted Gaussian splatting). Uses base positions
+   * (slot 0..2); temporal motion is treated as a minor perturbation for sorting.
+   * Returns the time spent in milliseconds, or -1 if nothing was done.
+   */
+  public sortByDepth(view: Mat4): number {
+    const data = this.cpuData;
+    const n = this.instanceCount;
+    const S = GaussianRenderer.FLOATS_PER_GAUSSIAN;
+    if (!data || n <= 1) return -1;
+
+    const t0 = performance.now();
+
+    if (!this.sortIndices || this.sortIndices.length !== n) {
+      this.sortIndices = new Uint32Array(n);
+      this.sortedScratch = new Float32Array(n * S);
+      this.sortDepths = new Float32Array(n);
+    }
+    const idx = this.sortIndices;
+    const depths = this.sortDepths!;
+    const scratch = this.sortedScratch!;
+
+    // View-space z (column-major mat4): z' = m2*x + m6*y + m10*z + m14.
+    const m2 = view[2], m6 = view[6], m10 = view[10], m14 = view[14];
+    for (let i = 0; i < n; i++) {
+      const o = i * S;
+      depths[i] = m2 * data[o] + m6 * data[o + 1] + m10 * data[o + 2] + m14;
+      idx[i] = i;
+    }
+
+    // Back-to-front: most negative (farthest) view-space z first.
+    const d = depths;
+    const sub = idx.subarray(0, n);
+    Array.prototype.sort.call(sub, (a: number, b: number) => d[a] - d[b]);
+
+    for (let i = 0; i < n; i++) {
+      const src = idx[i] * S;
+      const dst = i * S;
+      for (let k = 0; k < S; k++) scratch[dst + k] = data[src + k];
+    }
+
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.instanceBuffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, scratch, 0, n * S);
+
+    return performance.now() - t0;
   }
 
   /**
@@ -248,6 +311,36 @@ export class GaussianRenderer {
 
   public getGaussianCount(): number {
     return this.instanceCount;
+  }
+
+  /**
+   * Computes a robust framing centre and radius from the actual point cloud
+   * (mean ± 2.5σ per axis), so a few outliers inflating the raw bbox don't make
+   * the dense core render tiny. Returns null when no data is loaded.
+   */
+  public computeRobustBounds(): { center: [number, number, number]; radius: number } | null {
+    const data = this.cpuData;
+    const n = this.instanceCount;
+    const S = GaussianRenderer.FLOATS_PER_GAUSSIAN;
+    if (!data || n < 1) return null;
+
+    let mx = 0, my = 0, mz = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * S;
+      mx += data[o]; my += data[o + 1]; mz += data[o + 2];
+    }
+    mx /= n; my /= n; mz /= n;
+
+    let vx = 0, vy = 0, vz = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * S;
+      vx += (data[o] - mx) ** 2;
+      vy += (data[o + 1] - my) ** 2;
+      vz += (data[o + 2] - mz) ** 2;
+    }
+    const sx = Math.sqrt(vx / n), sy = Math.sqrt(vy / n), sz = Math.sqrt(vz / n);
+    const radius = Math.max(2.5 * Math.hypot(sx, sy, sz), 0.1);
+    return { center: [mx, my, mz], radius };
   }
 
   public dispose() {
