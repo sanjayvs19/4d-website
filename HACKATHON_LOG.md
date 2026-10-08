@@ -339,3 +339,66 @@ Executed via `npm run test:roundtrip` on 20-Gaussian deterministic scene (10 sta
 
 
 
+
+---
+
+## Session: 2026-10-09 — Critical fixes (metrics, decode, rendering, perf)
+
+Worked the "critical current problems" set before resuming the full phase
+sequence. Every number below is from runtime measurement on the real input
+file `hacknex.4dv` (231,946 Gaussians, 4 cameras, 2.0 s @ 30 fps).
+
+### Python JSON-variant record layout — corrected
+- The 32-byte record's **position is fp16 xyz**, not float32 and not uint16.
+  Proven by decoding all 231,946 records and comparing the per-axis min/max to
+  the header `bbox`: fp16 reproduces all six bounds to 3 decimals
+  (x −10.297…8.695, y −9.039…10.547, z −7.949…8.133 vs stated
+  −10.293…8.694 / −9.041…10.549 / −7.949…8.132); uint16→bbox fails to reach the
+  max on any axis. Reading these bytes as float32 collapsed every position to
+  ~origin, which the renderer flung outward into the "rainbow streak" artefact.
+- Color is `sh_dc_u8`: RGB u8 @29..31, opacity u8 @28 (inter-channel
+  correlation 0.87–0.88 identifies the RGB triple).
+- Scale (u16 @6) and 4D motion (fp16) sub-layout are **not published in the
+  file** and remain a documented approximation; `fourdv_encode.py`'s record
+  docstring is the source of truth and is not in the repo.
+- Decoder extracted to `src/format/jsonVariantDecoder.ts`.
+
+### Phase 1 — data-driven metrics
+- Root cause of the `360 / 840` vs `231,946` inconsistency: Static/Dynamic and
+  Quantized Payload were computed from the 1,200-Gaussian procedural demo and
+  never recomputed for a loaded file.
+- Added a canonical `sceneMetrics` derived entirely from the decoded container.
+  Sources with no real classification (the Python variant) now show
+  **"Not yet classified"** rather than invented counts.
+- Removed hard-coded footer `PSNR 33.19 dB / SSIM 0.942 / 60 FPS`.
+- Verified: Active 231,946 / Not yet classified / Stored Payload 7248.3 KB
+  (2.38× vs raw Float32) / File Size 7249.9 KB.
+
+### Phase 2 — rendering quality
+- Back-to-front depth sort of instances in view space (throttled, re-uploaded
+  on view change) fixes order-dependent alpha compositing (the hazy look).
+- Scene framing on load: camera placed outside the point cloud looking at its
+  centre, near/far and fly-speed scaled to the scene, framed to the robust
+  extent (mean ± 2.5σ) so bbox outliers don't shrink the dense core.
+- Fixed File Size 0.0 KB (ArrayBuffer detached by the worker transfer; size is
+  now captured before decode).
+- Result: coherent, navigable object instead of a blur wall.
+
+### Phase 25 — real performance instrumentation
+- FPS and frame time averaged over the sample window (was single-frame).
+- Relabelled "GPU Latency" → "Frame Time (avg)" (the value was never a measured
+  GPU-upload latency). Surfaced the measured depth-sort time.
+- On hacknex: ~30 FPS, ~33 ms frame time, ~0.45 s worker decode (all measured).
+
+### Not done / honest status
+- Static/Dynamic classification for the Python variant (Phase 4), true temporal
+  chunking of this source (Phase 6), and per-record scale/motion fidelity await
+  the encoder spec. Perf metrics for unimplemented subsystems (prefetch cache,
+  GPU-upload timing) are intentionally absent rather than faked.
+
+### Commits
+`chore: remove stray temp diagnostic files`,
+`fix: make scene metrics data-driven`,
+`fix: decode Python JSON-header .4DV variant correctly`,
+`fix: improve Gaussian rendering (depth sort, scene framing)`,
+`feat: real runtime performance instrumentation`.
