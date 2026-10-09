@@ -28,6 +28,10 @@ uniform mat4 u_view;
 uniform mat4 u_model;
 uniform float u_time;                      // Current playback timestamp t
 uniform float u_splatScale;                // Dynamic splat scale multiplier [0.1..3.0]
+uniform float u_minSplatSize;              // World-space floor so sparse points merge into a surface
+uniform float u_motionScale;               // Scales temporal motion (0 = frozen) for unreliable sources
+uniform vec3 u_cullCenter;                 // Centre of the dense core (for outlier culling)
+uniform float u_cullRadius;                // Cull splats beyond this distance from centre (0 = off)
 uniform int u_renderMode;                  // 0: RGB, 1: Motion Heatmap, 2: Depth, 3: Stream Class
 
 // Outputs to Fragment Shader
@@ -40,18 +44,25 @@ void main() {
     v_uv = a_quadCorner;
     v_opacity = a_opacity;
 
+    // Outlier culling: clip splats far outside the dense core (removes the
+    // scattered "floater" points that make sparse captures look glitchy).
+    if (u_cullRadius > 0.0 && distance(a_position, u_cullCenter) > u_cullRadius) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // outside clip space -> discarded
+        return;
+    }
+
     // 1. Evaluate 4D Trajectory at time t on GPU
     float t = u_time;
     float t2 = t * t;
 
-    // Polynomial trajectory P(t) = P0 + P1*t + P2*t^2
-    vec3 animatedPos = a_position + a_velocity * t + a_accel * t2;
+    // Polynomial trajectory P(t) = P0 + P1*t + P2*t^2 (scaled; 0 = frozen).
+    vec3 animatedPos = a_position + (a_velocity * t + a_accel * t2) * u_motionScale;
 
     // Add harmonic oscillation if amplitude > 0
-    if (a_harmonic.x > 0.0) {
+    if (a_harmonic.x > 0.0 && u_motionScale > 0.0) {
         float osc = sin(a_harmonic.y * t + a_harmonic.z);
-        animatedPos.y += a_harmonic.x * osc;
-        animatedPos.x += (a_harmonic.x * 0.5) * cos(a_harmonic.y * t + a_harmonic.z);
+        animatedPos.y += a_harmonic.x * osc * u_motionScale;
+        animatedPos.x += (a_harmonic.x * 0.5) * cos(a_harmonic.y * t + a_harmonic.z) * u_motionScale;
     }
 
     // 2. Transform Gaussian center into camera view space
@@ -81,10 +92,13 @@ void main() {
         v_color = a_color;
     }
 
-    // 3. Expand billboard quad in camera space based on Gaussian scale * user scale
+    // 3. Expand billboard quad in camera space based on Gaussian scale * user scale.
+    //    Apply a world-space floor so sparse/tiny splats merge into a surface
+    //    instead of rendering as isolated "glitch" points.
     float scaleFactor = max(u_splatScale, 0.05);
+    vec2 splatXY = max(a_scale.xy, vec2(u_minSplatSize));
     vec4 viewPos = viewCenter;
-    viewPos.xy += a_quadCorner * (a_scale.xy * scaleFactor);
+    viewPos.xy += a_quadCorner * (splatXY * scaleFactor);
 
     // 4. Transform to clip space
     gl_Position = u_projection * viewPos;

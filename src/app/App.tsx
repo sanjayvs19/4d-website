@@ -185,6 +185,8 @@ export const App: React.FC = () => {
         loadedScene.header.duration
       );
       rendererRef.current.frameScene(loadedScene.header.boundsMin, loadedScene.header.boundsMax);
+      const isJsonVariant = /python|fourdv_encode/i.test(loadedScene.metadata.generator || '');
+      rendererRef.current.setMotionScale(isJsonVariant ? 0 : 1);
       return;
     }
 
@@ -195,6 +197,10 @@ export const App: React.FC = () => {
       activeList = separatedData.dynamicGaussians;
     }
 
+    // Demo scenes have clean, full data: clear any per-file render adjustments.
+    rendererRef.current.setMinSplatSize(0);
+    rendererRef.current.setMotionScale(1);
+    rendererRef.current.cullRadius = 0;
     rendererRef.current.setGaussians4D(activeList, generatedData.scene.duration);
   }, [separationMode, generatedData, separatedData, loadedScene]);
 
@@ -324,6 +330,11 @@ export const App: React.FC = () => {
           decoded.header.duration
         );
         rendererRef.current.frameScene(decoded.header.boundsMin, decoded.header.boundsMax);
+        // Freeze temporal motion for sources whose motion sub-layout we can't
+        // decode reliably (Python JSON-variant) — animating it just throws
+        // glitch streaks. Native scenes keep full motion.
+        const isJsonVariant = /python|fourdv_encode/i.test(decoded.metadata.generator || '');
+        rendererRef.current.setMotionScale(isJsonVariant ? 0 : 1);
       }
       addToast(`Decoded "${fileName}" (${decoded.header.totalGaussians.toLocaleString()} primitives in ${decodeTimeMs}ms)`, 'success');
     } catch (err) {

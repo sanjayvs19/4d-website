@@ -153,16 +153,34 @@ export class GaussianRenderer {
 
     // View-space z (column-major mat4): z' = m2*x + m6*y + m10*z + m14.
     const m2 = view[2], m6 = view[6], m10 = view[10], m14 = view[14];
+    let minZ = Infinity, maxZ = -Infinity;
     for (let i = 0; i < n; i++) {
       const o = i * S;
-      depths[i] = m2 * data[o] + m6 * data[o + 1] + m10 * data[o + 2] + m14;
-      idx[i] = i;
+      const z = m2 * data[o] + m6 * data[o + 1] + m10 * data[o + 2] + m14;
+      depths[i] = z;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
     }
 
-    // Back-to-front: most negative (farthest) view-space z first.
-    const d = depths;
-    const sub = idx.subarray(0, n);
-    Array.prototype.sort.call(sub, (a: number, b: number) => d[a] - d[b]);
+    // O(n) counting sort on quantized depth (far -> near). A comparator sort of
+    // hundreds of thousands of splats every re-sort is far too slow; bucketed
+    // depth order is visually identical for alpha compositing.
+    const BUCKETS = 2048;
+    const range = maxZ - minZ || 1;
+    const scale = (BUCKETS - 1) / range;
+    const counts = new Uint32Array(BUCKETS + 1);
+    for (let i = 0; i < n; i++) {
+      const b = ((depths[i] - minZ) * scale) | 0;
+      counts[b]++;
+    }
+    // Prefix sum -> start offsets.
+    let acc = 0;
+    for (let b = 0; b < BUCKETS; b++) { const c = counts[b]; counts[b] = acc; acc += c; }
+    // Scatter indices into far->near order (bucket 0 = farthest view-space z).
+    for (let i = 0; i < n; i++) {
+      const b = ((depths[i] - minZ) * scale) | 0;
+      idx[counts[b]++] = i;
+    }
 
     for (let i = 0; i < n; i++) {
       const src = idx[i] * S;
@@ -271,7 +289,11 @@ export class GaussianRenderer {
     model: Mat4,
     time: number = 0,
     splatScale: number = 1.0,
-    renderMode: number = 0
+    renderMode: number = 0,
+    minSplatSize: number = 0.0,
+    motionScale: number = 1.0,
+    cullCenter: [number, number, number] = [0, 0, 0],
+    cullRadius: number = 0.0
   ) {
     if (this.instanceCount === 0 || !this.vao) return;
 
@@ -286,6 +308,10 @@ export class GaussianRenderer {
     const uTime = shaderManager.getUniformLocation(programName, 'u_time');
     const uScale = shaderManager.getUniformLocation(programName, 'u_splatScale');
     const uMode = shaderManager.getUniformLocation(programName, 'u_renderMode');
+    const uMinSize = shaderManager.getUniformLocation(programName, 'u_minSplatSize');
+    const uMotion = shaderManager.getUniformLocation(programName, 'u_motionScale');
+    const uCullCenter = shaderManager.getUniformLocation(programName, 'u_cullCenter');
+    const uCullRadius = shaderManager.getUniformLocation(programName, 'u_cullRadius');
 
     if (uProj) gl.uniformMatrix4fv(uProj, false, projection);
     if (uView) gl.uniformMatrix4fv(uView, false, view);
@@ -293,6 +319,10 @@ export class GaussianRenderer {
     if (uTime) gl.uniform1f(uTime, time);
     if (uScale) gl.uniform1f(uScale, splatScale);
     if (uMode) gl.uniform1i(uMode, renderMode);
+    if (uMinSize) gl.uniform1f(uMinSize, minSplatSize);
+    if (uMotion) gl.uniform1f(uMotion, motionScale);
+    if (uCullCenter) gl.uniform3f(uCullCenter, cullCenter[0], cullCenter[1], cullCenter[2]);
+    if (uCullRadius) gl.uniform1f(uCullRadius, cullRadius);
 
     // Configure blending & depth for transparent Gaussian splatting
     gl.enable(gl.BLEND);

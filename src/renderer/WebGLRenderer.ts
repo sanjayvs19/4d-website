@@ -37,6 +37,10 @@ export class WebGLRenderer {
   // Shading & Visual Configuration
   public splatScale: number = 1.0;
   public renderMode: number = 0; // 0: RGB, 1: Motion Heatmap, 2: Depth, 3: Stream Class
+  public minSplatSize: number = 0.0;  // World-space splat-size floor (set per scene)
+  public motionScale: number = 1.0;   // 0 freezes temporal motion (unreliable sources)
+  public cullCenter: [number, number, number] = [0, 0, 0];
+  public cullRadius: number = 0.0;    // 0 = no outlier culling
 
   // Performance Tracking
   private lastTime: number = performance.now();
@@ -170,6 +174,14 @@ export class WebGLRenderer {
     this.renderMode = mode;
   }
 
+  public setMinSplatSize(size: number) {
+    this.minSplatSize = Math.max(0, size);
+  }
+
+  public setMotionScale(scale: number) {
+    this.motionScale = Math.max(0, scale);
+  }
+
   public setClearColor(r: number, g: number, b: number) {
     this.gl.clearColor(r, g, b, 1.0);
   }
@@ -216,6 +228,17 @@ export class WebGLRenderer {
     this.cameraController.moveSpeed = Math.max(0.5, radius * 0.6);
     this.cameraController.target = [cx, cy, cz];
     this.cameraController.orbitRadius = dist;
+
+    // Scene-relative splat-size floor so a sparse point cloud merges into a
+    // continuous surface rather than rendering as isolated "glitch" points.
+    // Kept modest: large splats on hundreds of thousands of points are
+    // overdraw-bound and cripple low-end GPUs.
+    this.minSplatSize = radius * 0.0034;
+
+    // Cull far-outlier splats (floaters) to clean up sparse captures. The
+    // robust radius already excludes most outliers; keep a little margin.
+    this.cullCenter = [cx, cy, cz];
+    this.cullRadius = radius * 0.95;
     this.needsSort = true;
   }
 
@@ -328,7 +351,11 @@ export class WebGLRenderer {
       this.modelMatrix,
       timeToRender,
       this.splatScale,
-      this.renderMode
+      this.renderMode,
+      this.minSplatSize,
+      this.motionScale,
+      this.cullCenter,
+      this.cullRadius
     );
   }
 
