@@ -187,6 +187,8 @@ export const App: React.FC = () => {
       rendererRef.current.frameScene(loadedScene.header.boundsMin, loadedScene.header.boundsMax);
       const isJsonVariant = /python|fourdv_encode/i.test(loadedScene.metadata.generator || '');
       rendererRef.current.setMotionScale(isJsonVariant ? 0 : 1);
+      const cam0 = loadedScene.metadata.cameras?.[0];
+      if (cam0) rendererRef.current.setCaptureView(cam0.position, cam0.forward);
       return;
     }
 
@@ -335,6 +337,9 @@ export const App: React.FC = () => {
         // glitch streaks. Native scenes keep full motion.
         const isJsonVariant = /python|fourdv_encode/i.test(decoded.metadata.generator || '');
         rendererRef.current.setMotionScale(isJsonVariant ? 0 : 1);
+        // Start from a real capture pose so the scene is seen as recorded.
+        const cam0 = decoded.metadata.cameras?.[0];
+        if (cam0) rendererRef.current.setCaptureView(cam0.position, cam0.forward);
       }
       addToast(`Decoded "${fileName}" (${decoded.header.totalGaussians.toLocaleString()} primitives in ${decodeTimeMs}ms)`, 'success');
     } catch (err) {

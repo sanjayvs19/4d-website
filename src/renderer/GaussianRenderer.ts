@@ -344,9 +344,10 @@ export class GaussianRenderer {
   }
 
   /**
-   * Computes a robust framing centre and radius from the actual point cloud
-   * (mean ± 2.5σ per axis), so a few outliers inflating the raw bbox don't make
-   * the dense core render tiny. Returns null when no data is loaded.
+   * Computes a robust core centre (per-axis median) and radius (90th-percentile
+   * distance from that centre), estimated from a sample. Percentiles ignore the
+   * far outliers that inflate the raw bbox / mean±σ, so splat size, culling and
+   * framing reflect the true dense core. Returns null when no data is loaded.
    */
   public computeRobustBounds(): { center: [number, number, number]; radius: number } | null {
     const data = this.cpuData;
@@ -354,23 +355,23 @@ export class GaussianRenderer {
     const S = GaussianRenderer.FLOATS_PER_GAUSSIAN;
     if (!data || n < 1) return null;
 
-    let mx = 0, my = 0, mz = 0;
-    for (let i = 0; i < n; i++) {
+    const sampleN = Math.min(n, 20000);
+    const step = Math.max(1, Math.floor(n / sampleN));
+    const xs: number[] = [], ys: number[] = [], zs: number[] = [];
+    for (let i = 0; i < n; i += step) {
       const o = i * S;
-      mx += data[o]; my += data[o + 1]; mz += data[o + 2];
+      xs.push(data[o]); ys.push(data[o + 1]); zs.push(data[o + 2]);
     }
-    mx /= n; my /= n; mz /= n;
+    const median = (arr: number[]) => { arr.sort((a, b) => a - b); return arr[arr.length >> 1]; };
+    const cx = median(xs.slice()), cy = median(ys.slice()), cz = median(zs.slice());
 
-    let vx = 0, vy = 0, vz = 0;
-    for (let i = 0; i < n; i++) {
-      const o = i * S;
-      vx += (data[o] - mx) ** 2;
-      vy += (data[o + 1] - my) ** 2;
-      vz += (data[o + 2] - mz) ** 2;
+    const dists: number[] = new Array(xs.length);
+    for (let i = 0; i < xs.length; i++) {
+      dists[i] = Math.hypot(xs[i] - cx, ys[i] - cy, zs[i] - cz);
     }
-    const sx = Math.sqrt(vx / n), sy = Math.sqrt(vy / n), sz = Math.sqrt(vz / n);
-    const radius = Math.max(2.5 * Math.hypot(sx, sy, sz), 0.1);
-    return { center: [mx, my, mz], radius };
+    dists.sort((a, b) => a - b);
+    const radius = Math.max(dists[Math.floor(dists.length * 0.9)], 0.1);
+    return { center: [cx, cy, cz], radius };
   }
 
   public dispose() {

@@ -1,4 +1,25 @@
-import { Decoded4DScene, FourDVHeader, FourDVTocEntry } from './fourdvSchema';
+import { CaptureCamera, Decoded4DScene, FourDVHeader, FourDVTocEntry } from './fourdvSchema';
+
+/**
+ * Converts source camera c2w matrices (row-major 4x4) into player poses.
+ * In this scene's convention the camera looks along the +Z column of c2w and
+ * +Y is up (verified: cameras near the origin look toward the +Z scene body).
+ */
+function parseCaptureCameras(json: Record<string, any>): CaptureCamera[] {
+  const cams = Array.isArray(json.cameras) ? json.cameras : [];
+  const out: CaptureCamera[] = [];
+  for (const c of cams) {
+    const m = c.c2w;
+    if (!Array.isArray(m) || m.length < 12) continue;
+    out.push({
+      name: String(c.name ?? `cam${out.length}`),
+      position: [m[3], m[7], m[11]],
+      forward: [m[2], m[6], m[10]],
+      up: [m[1], m[5], m[9]],
+    });
+  }
+  return out;
+}
 
 const A_SCALE = 1.0;
 const VELOCITY_SCALE = 1.0;
@@ -121,6 +142,7 @@ export function buildJsonVariantScene(
       fps: header.fps,
       duration: header.duration,
       frameCount: header.frameCount,
+      cameras: parseCaptureCameras(json),
     },
     staticAttributes: new Float32Array(0),
     dynamicAttributes: dynamicFloats,

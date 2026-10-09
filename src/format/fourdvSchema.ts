@@ -73,6 +73,14 @@ export interface FourDVTocEntry {
   recordFormat?: string;    // Optional: non-canonical record layout tag (inherited from header)
 }
 
+/** A capture camera pose derived from the source c2w matrix. */
+export interface CaptureCamera {
+  name: string;
+  position: [number, number, number];
+  forward: [number, number, number];
+  up: [number, number, number];
+}
+
 export interface Decoded4DScene {
   header: FourDVHeader;
   toc: FourDVTocEntry[];
@@ -84,6 +92,7 @@ export interface Decoded4DScene {
     fps?: number;
     duration?: number;
     frameCount?: number;
+    cameras?: CaptureCamera[];
   };
   staticAttributes: Float32Array;   // 10 floats per static Gaussian
   dynamicAttributes: Float32Array;  // 19 floats per dynamic Gaussian

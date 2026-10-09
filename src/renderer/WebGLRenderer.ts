@@ -178,6 +178,23 @@ export class WebGLRenderer {
     this.minSplatSize = Math.max(0, size);
   }
 
+  /**
+   * Places the camera at a real capture pose so the scene is viewed from where
+   * it was recorded (clear, as-captured) rather than an arbitrary angle.
+   * Keeps the near/far set by frameScene.
+   */
+  public setCaptureView(position: [number, number, number], forward: [number, number, number]) {
+    const len = Math.hypot(forward[0], forward[1], forward[2]) || 1;
+    const fx = forward[0] / len, fy = forward[1] / len, fz = forward[2] / len;
+    // Camera convention: forward = (sinYaw·cosPitch, sinPitch, -cosYaw·cosPitch).
+    const pitch = Math.asin(Math.max(-1, Math.min(1, fy)));
+    const yaw = Math.atan2(fx, -fz);
+    this.camera.setPose({ position: [...position], yaw, pitch, near: 0.1 });
+    this.camera.updateVectors();
+    this.camera.updateMatrices();
+    this.needsSort = true;
+  }
+
   public setMotionScale(scale: number) {
     this.motionScale = Math.max(0, scale);
   }
@@ -233,12 +250,11 @@ export class WebGLRenderer {
     // continuous surface rather than rendering as isolated "glitch" points.
     // Kept modest: large splats on hundreds of thousands of points are
     // overdraw-bound and cripple low-end GPUs.
-    this.minSplatSize = radius * 0.0034;
-
-    // Cull far-outlier splats (floaters) to clean up sparse captures. The
-    // robust radius already excludes most outliers; keep a little margin.
+    // radius here is the 90th-percentile core extent. Size splats to a small
+    // fraction of it, and cull only splats well beyond the core (floaters).
+    this.minSplatSize = radius * 0.012;
     this.cullCenter = [cx, cy, cz];
-    this.cullRadius = radius * 0.95;
+    this.cullRadius = radius * 2.5;
     this.needsSort = true;
   }
 
