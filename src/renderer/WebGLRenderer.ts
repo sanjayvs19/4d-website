@@ -38,6 +38,7 @@ export class WebGLRenderer {
   public splatScale: number = 1.0;
   public renderMode: number = 0; // 0: RGB, 1: Motion Heatmap, 2: Depth, 3: Stream Class
   public minSplatSize: number = 0.0;  // World-space splat-size floor (set per scene)
+  public maxSplatSize: number = 0.0;  // World-space splat-size cap (0 = none) to bound overdraw
   public motionScale: number = 1.0;   // 0 freezes temporal motion (unreliable sources)
   public cullCenter: [number, number, number] = [0, 0, 0];
   public cullRadius: number = 0.0;    // 0 = no outlier culling
@@ -251,8 +252,10 @@ export class WebGLRenderer {
     // Kept modest: large splats on hundreds of thousands of points are
     // overdraw-bound and cripple low-end GPUs.
     // radius here is the 90th-percentile core extent. Size splats to a small
-    // fraction of it, and cull only splats well beyond the core (floaters).
-    this.minSplatSize = radius * 0.012;
+    // fraction of it, and CAP them so the decoded (unreliable) per-splat scale
+    // can't blow up overdraw when viewed up close. Cull far floaters.
+    this.minSplatSize = radius * 0.0012;
+    this.maxSplatSize = radius * 0.003;
     this.cullCenter = [cx, cy, cz];
     this.cullRadius = radius * 2.5;
     this.needsSort = true;
@@ -371,7 +374,8 @@ export class WebGLRenderer {
       this.minSplatSize,
       this.motionScale,
       this.cullCenter,
-      this.cullRadius
+      this.cullRadius,
+      this.maxSplatSize
     );
   }
 

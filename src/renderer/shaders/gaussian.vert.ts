@@ -29,6 +29,7 @@ uniform mat4 u_model;
 uniform float u_time;                      // Current playback timestamp t
 uniform float u_splatScale;                // Dynamic splat scale multiplier [0.1..3.0]
 uniform float u_minSplatSize;              // World-space floor so sparse points merge into a surface
+uniform float u_maxSplatSize;              // World-space cap (0 = no cap) to bound overdraw
 uniform float u_motionScale;               // Scales temporal motion (0 = frozen) for unreliable sources
 uniform vec3 u_cullCenter;                 // Centre of the dense core (for outlier culling)
 uniform float u_cullRadius;                // Cull splats beyond this distance from centre (0 = off)
@@ -97,6 +98,7 @@ void main() {
     //    instead of rendering as isolated "glitch" points.
     float scaleFactor = max(u_splatScale, 0.05);
     vec2 splatXY = max(a_scale.xy, vec2(u_minSplatSize));
+    if (u_maxSplatSize > 0.0) splatXY = min(splatXY, vec2(u_maxSplatSize));
     vec4 viewPos = viewCenter;
     viewPos.xy += a_quadCorner * (splatXY * scaleFactor);
 

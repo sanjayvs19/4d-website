@@ -201,6 +201,7 @@ export const App: React.FC = () => {
 
     // Demo scenes have clean, full data: clear any per-file render adjustments.
     rendererRef.current.setMinSplatSize(0);
+    rendererRef.current.maxSplatSize = 0;
     rendererRef.current.setMotionScale(1);
     rendererRef.current.cullRadius = 0;
     rendererRef.current.setGaussians4D(activeList, generatedData.scene.duration);

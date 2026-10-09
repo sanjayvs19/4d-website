@@ -293,7 +293,8 @@ export class GaussianRenderer {
     minSplatSize: number = 0.0,
     motionScale: number = 1.0,
     cullCenter: [number, number, number] = [0, 0, 0],
-    cullRadius: number = 0.0
+    cullRadius: number = 0.0,
+    maxSplatSize: number = 0.0
   ) {
     if (this.instanceCount === 0 || !this.vao) return;
 
@@ -312,6 +313,7 @@ export class GaussianRenderer {
     const uMotion = shaderManager.getUniformLocation(programName, 'u_motionScale');
     const uCullCenter = shaderManager.getUniformLocation(programName, 'u_cullCenter');
     const uCullRadius = shaderManager.getUniformLocation(programName, 'u_cullRadius');
+    const uMaxSize = shaderManager.getUniformLocation(programName, 'u_maxSplatSize');
 
     if (uProj) gl.uniformMatrix4fv(uProj, false, projection);
     if (uView) gl.uniformMatrix4fv(uView, false, view);
@@ -323,6 +325,7 @@ export class GaussianRenderer {
     if (uMotion) gl.uniform1f(uMotion, motionScale);
     if (uCullCenter) gl.uniform3f(uCullCenter, cullCenter[0], cullCenter[1], cullCenter[2]);
     if (uCullRadius) gl.uniform1f(uCullRadius, cullRadius);
+    if (uMaxSize) gl.uniform1f(uMaxSize, maxSplatSize);
 
     // Configure blending & depth for transparent Gaussian splatting
     gl.enable(gl.BLEND);
